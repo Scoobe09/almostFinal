@@ -1,0 +1,27 @@
+:root {
+    --font-family-base: "Manrope", sans-serif;
+
+    --color-primary: #005bff;
+    --color-primary-dark: #0b3c91;
+    --color-primary-soft: #eaf2ff;
+    --color-bg: #f7faff;
+    --color-surface: #ffffff;
+    --color-text: #102347;
+    --color-text-muted: #5d6f91;
+    --color-border: #d8e5ff;
+    --color-danger: #d14343;
+    --color-success: #16825d;
+    --color-success-soft: #e8f8f1;
+
+    --shadow-soft: 0 18px 45px rgba(16, 35, 71, 0.08);
+    --shadow-card: 0 24px 60px rgba(0, 91, 255, 0.12);
+    --shadow-line: 0 10px 24px rgba(11, 60, 145, 0.08);
+
+    --radius-sm: 12px;
+    --radius-md: 18px;
+    --radius-lg: 28px;
+    --radius-pill: 999px;
+
+    --transition-base: 180ms ease;
+    --container-width: 1360px;
+}

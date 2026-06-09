@@ -1,0 +1,105 @@
+services:
+  auth-db:
+    image: postgres:16
+    container_name: messenger-auth-db
+    environment:
+      POSTGRES_DB: auth_service
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - auth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  auth-service:
+    image: peredereevin/auth-service:latest
+    container_name: messenger-auth-service
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-db:5432/auth_service
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      JWT_PRIVATE_KEY_PATH: /app/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: /app/keys/public.pem
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-mailpit}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-1025}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-mailpit}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-mailpit}
+      SPRING_MAIL_SSL_TRUST: ${SPRING_MAIL_SSL_TRUST:-mailpit}
+      SPRING_MAIL_SSL_ENABLE: ${SPRING_MAIL_SSL_ENABLE:-false}
+      SPRING_MAIL_STARTTLS_ENABLE: ${SPRING_MAIL_STARTTLS_ENABLE:-false}
+      SPRING_MAIL_CONNECTION_TIMEOUT: ${SPRING_MAIL_CONNECTION_TIMEOUT:-5000}
+      SPRING_MAIL_TIMEOUT: ${SPRING_MAIL_TIMEOUT:-5000}
+      SPRING_MAIL_WRITE_TIMEOUT: ${SPRING_MAIL_WRITE_TIMEOUT:-5000}
+    volumes:
+      - auth_keys:/app/keys
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: messenger-mailpit
+    ports:
+      - "8025:8025"
+
+  aggregator-db:
+    image: postgres:16
+    container_name: messenger-aggregator-db
+    environment:
+      POSTGRES_DB: message_aggregator
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - aggregator_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  messenger-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: messenger-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://aggregator-db:5432/message_aggregator
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://auth-service:8080/api/v1/.well-known/jwks.json
+      ENCRYPTION_SECRET_KEY: "lLI7zH3ymnd7Kilb827ECjdLyHnyq9y/tWOEqO/kh4k="
+    depends_on:
+      aggregator-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./src/main/resources
+      dockerfile: Dockerfile
+    container_name: messenger-frontend
+    ports:
+      - "3000:80"
+    environment:
+      AUTH_API_UPSTREAM: http://auth-service:8080/api/v1/
+      MESSENGER_API_UPSTREAM: http://messenger-service:8081/api/
+    depends_on:
+      auth-service:
+        condition: service_started
+      messenger-service:
+        condition: service_started
+
+volumes:
+  auth_pgdata:
+  aggregator_pgdata:
+  auth_keys:
