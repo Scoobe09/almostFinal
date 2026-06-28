@@ -68,7 +68,9 @@ function isGenericServerMessage(value) {
     }
 
     const normalized = value.trim().toLowerCase();
-    return !normalized || GENERIC_SERVER_MESSAGES.has(normalized);
+    const isHtmlDocument = normalized.includes("<!doctype html") || normalized.includes("<html");
+
+    return !normalized || isHtmlDocument || GENERIC_SERVER_MESSAGES.has(normalized);
 }
 
 function pickHumanReadableMessage(responseData) {
@@ -249,6 +251,23 @@ export async function checkAuth() {
     return Boolean(response.data);
 }
 
+function parseBooleanFlag(value) {
+    if (typeof value === "boolean") {
+        return value;
+    }
+
+    if (typeof value === "number") {
+        return value === 1;
+    }
+
+    if (typeof value === "string") {
+        const normalizedValue = value.trim().toLowerCase();
+        return normalizedValue === "true" || normalizedValue === "1" || normalizedValue === "yes";
+    }
+
+    return false;
+}
+
 function normalizeProfileResponse(data) {
     if (!data || typeof data !== "object") {
         return {
@@ -266,12 +285,12 @@ function normalizeProfileResponse(data) {
         userId: data.userId ?? null,
         name,
         email,
-        isAccountVerified: Boolean(data.isAccountVerified ?? data.email_verified),
+        isAccountVerified: parseBooleanFlag(data.isAccountVerified ?? data.email_verified),
     };
 }
 
 export async function getProfile() {
-    const endpoints = ["/me", "/userinfo", "/profile"];
+    const endpoints = ["/profile", "/me", "/userinfo"];
     let lastError = null;
 
     for (const endpoint of endpoints) {

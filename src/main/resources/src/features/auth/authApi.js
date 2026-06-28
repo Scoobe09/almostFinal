@@ -68,7 +68,9 @@ function isGenericServerMessage(value) {
     }
 
     const normalized = value.trim().toLowerCase();
-    return !normalized || GENERIC_SERVER_MESSAGES.has(normalized);
+    const isHtmlDocument = normalized.includes("<!doctype html") || normalized.includes("<html");
+
+    return !normalized || isHtmlDocument || GENERIC_SERVER_MESSAGES.has(normalized);
 }
 
 function pickHumanReadableMessage(responseData) {

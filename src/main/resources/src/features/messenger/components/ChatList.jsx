@@ -1,3 +1,4 @@
+import { useDeferredValue, useState } from "react";
 import { getPlatformMeta } from "@/features/messenger/messengerApi";
 
 function formatMessageTime(value) {
@@ -13,18 +14,41 @@ function formatMessageTime(value) {
     }).format(new Date(value));
 }
 
+function getInitials(name) {
+    const parts = (name || "").trim().split(/\s+/).filter(Boolean);
+    return parts.slice(0, 2).map((part) => part[0]).join("").toUpperCase() || "?";
+}
+
 export default function ChatList({ conversations, selectedConversationId, platform, isLoading, onSelectConversation }) {
     const platformMeta = getPlatformMeta(platform);
+    const [query, setQuery] = useState("");
+    const deferredQuery = useDeferredValue(query.trim().toLowerCase());
+    const visibleConversations = deferredQuery
+        ? conversations.filter((conversation) => {
+              const searchValue = `${conversation.senderName || ""} ${conversation.text || ""}`.toLowerCase();
+              return searchValue.includes(deferredQuery);
+          })
+        : conversations;
 
     return (
         <section className="chat-list">
             <div className="chat-list__header">
                 <div>
-                    <span className="section-eyebrow">Диалоги</span>
-                    <h3>{platformMeta.label}</h3>
+                    <h3>Диалоги</h3>
+                    <span>{platformMeta.label}</span>
                 </div>
                 <span className="section-counter">{conversations.length}</span>
             </div>
+
+            <label className="chat-list__search">
+                <span className="visually-hidden">Поиск по диалогам</span>
+                <input
+                    type="search"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    placeholder="Поиск"
+                />
+            </label>
 
             {isLoading ? <div className="messenger-empty">Загружаем диалоги...</div> : null}
 
@@ -34,8 +58,12 @@ export default function ChatList({ conversations, selectedConversationId, platfo
                 </div>
             ) : null}
 
+            {!isLoading && conversations.length > 0 && visibleConversations.length === 0 ? (
+                <div className="messenger-empty">По вашему запросу ничего не найдено.</div>
+            ) : null}
+
             <div className="chat-list__items">
-                {conversations.map((conversation) => {
+                {visibleConversations.map((conversation) => {
                     const isActive = conversation.conversationId === selectedConversationId;
 
                     return (
@@ -45,7 +73,7 @@ export default function ChatList({ conversations, selectedConversationId, platfo
                             className={`chat-list__item ${isActive ? "chat-list__item--active" : ""}`}
                             onClick={() => onSelectConversation(conversation)}
                         >
-                            <div className="chat-list__avatar">{platformMeta.label.slice(0, 2).toUpperCase()}</div>
+                            <div className="chat-list__avatar">{getInitials(conversation.senderName)}</div>
 
                             <div className="chat-list__content">
                                 <div className="chat-list__row">
@@ -53,7 +81,6 @@ export default function ChatList({ conversations, selectedConversationId, platfo
                                     <span>{formatMessageTime(conversation.timestamp)}</span>
                                 </div>
 
-                                <span className="chat-list__description">ID: {conversation.conversationId}</span>
                                 <p>{conversation.text || "Нет текста сообщения"}</p>
                             </div>
                         </button>

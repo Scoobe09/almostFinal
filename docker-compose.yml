@@ -14,8 +14,48 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: messenger-redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - redis_data:/data
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.0
+    container_name: messenger-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD", "zookeeper-shell", "localhost:2181", "ls", "/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.7.0
+    container_name: messenger-kafka
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+
   auth-service:
-    image: peredereevin/auth-service:latest
+    image: ${AUTH_SERVICE_IMAGE:-peredereevin/auth-service@sha256:714638b94592a8b5eb64c78eda203ff9cfe90b931ac90690f560a57cf8acfef7}
     container_name: messenger-auth-service
     ports:
       - "8080:8080"
@@ -25,6 +65,10 @@ services:
       SPRING_DATASOURCE_PASSWORD: postgres
       JWT_PRIVATE_KEY_PATH: /app/keys/private.pem
       JWT_PUBLIC_KEY_PATH: /app/keys/public.pem
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
       SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-mailpit}
       SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-1025}
       SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-mailpit}
@@ -39,6 +83,10 @@ services:
       - auth_keys:/app/keys
     depends_on:
       auth-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
         condition: service_healthy
       mailpit:
         condition: service_started
@@ -68,6 +116,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    image: messenger-service:local
     container_name: messenger-service
     ports:
       - "8081:8081"
@@ -77,6 +126,18 @@ services:
       SPRING_DATASOURCE_PASSWORD: postgres
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://auth-service:8080/api/v1/.well-known/jwks.json
       ENCRYPTION_SECRET_KEY: "lLI7zH3ymnd7Kilb827ECjdLyHnyq9y/tWOEqO/kh4k="
+      DION_API_BASE_URL: ${DION_API_BASE_URL:-http://dion.invalid}
+      DION_API_EMAIL: ${DION_API_EMAIL:-demo@local.invalid}
+      DION_API_PASSWORD: ${DION_API_PASSWORD:-not-configured}
+      VK_API_BASE_URL: ${VK_API_BASE_URL:-https://api.vk.com/method}
+      VK_API_ACCESS_TOKEN: ${VK_API_ACCESS_TOKEN:-}
+      VK_API_VERSION: ${VK_API_VERSION:-5.131}
+      ATTACHMENTS_STORAGE_DIR: /app/data/uploads
+      ATTACHMENTS_MAX_SIZE_BYTES: 20971520
+      SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE: 20MB
+      SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE: 21MB
+    volumes:
+      - attachments_data:/app/data/uploads
     depends_on:
       aggregator-db:
         condition: service_healthy
@@ -87,6 +148,11 @@ services:
     build:
       context: ./src/main/resources
       dockerfile: Dockerfile
+      args:
+        VITE_ATTACHMENT_UPLOAD_ENABLED: ${VITE_ATTACHMENT_UPLOAD_ENABLED:-true}
+        VITE_ATTACHMENT_UPLOAD_PATH: ${VITE_ATTACHMENT_UPLOAD_PATH:-/attachments}
+        VITE_ATTACHMENT_UPLOAD_FIELD: ${VITE_ATTACHMENT_UPLOAD_FIELD:-file}
+        VITE_ATTACHMENT_MAX_SIZE_MB: ${VITE_ATTACHMENT_MAX_SIZE_MB:-20}
     container_name: messenger-frontend
     ports:
       - "3000:80"
@@ -102,4 +168,6 @@ services:
 volumes:
   auth_pgdata:
   aggregator_pgdata:
+  redis_data:
   auth_keys:
+  attachments_data:

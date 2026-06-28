@@ -2,7 +2,9 @@ package com.peredereevin.messengerservice.service;
 
 import com.peredereevin.messengerservice.domain.InboundMessage;
 import com.peredereevin.messengerservice.domain.Platform;
+import com.peredereevin.messengerservice.domain.StoredAttachment;
 import com.peredereevin.messengerservice.domain.UserMessengerConnection;
+import com.peredereevin.messengerservice.dto.AttachmentData;
 import com.peredereevin.messengerservice.dto.MessageDto;
 import com.peredereevin.messengerservice.repository.InboundMessageRepository;
 import com.peredereevin.messengerservice.repository.UserMessengerConnectionRepository;
@@ -21,16 +23,19 @@ public class MessageService {
     private final Map<String, IMessengerClient> clients;
     private final InboundMessageRepository messageRepository;
     private final UserMessengerConnectionRepository connectionRepository;
-    private final EncryptionService encryptionService;   // новое поле
+    private final EncryptionService encryptionService;
+    private final AttachmentStorageService attachmentStorageService;
 
     public MessageService(Map<String, IMessengerClient> clients,
                           InboundMessageRepository messageRepository,
                           UserMessengerConnectionRepository connectionRepository,
-                          EncryptionService encryptionService) {
+                          EncryptionService encryptionService,
+                          AttachmentStorageService attachmentStorageService) {
         this.clients = clients;
         this.messageRepository = messageRepository;
         this.connectionRepository = connectionRepository;
         this.encryptionService = encryptionService;
+        this.attachmentStorageService = attachmentStorageService;
     }
 
     @Transactional
@@ -85,6 +90,14 @@ public class MessageService {
         connectionRepository.save(conn);
     }
 
+    @Transactional
+    public void removeConnection(String userId, Platform platform) {
+        if (!connectionRepository.existsByUserIdAndPlatform(userId, platform)) {
+            throw new IllegalArgumentException("Подключение " + platform + " не найдено");
+        }
+        connectionRepository.deleteByUserIdAndPlatform(userId, platform);
+    }
+
     public String sendMessage(String userId, Platform platform, String recipientId, String text) {
         IMessengerClient client = getClient(platform);
         UserMessengerConnection conn = connectionRepository
@@ -95,6 +108,30 @@ public class MessageService {
         String accessToken = encryptionService.decrypt(conn.getAccessToken());   // расшифровываем
 
         return client.sendMessage(conn.getPlatformUserId(), recipientId, text, accessToken);
+    }
+
+    public String sendAttachment(String userId, Platform platform, String recipientId, String fileUrl) {
+        if (platform != Platform.VK) {
+            throw new IllegalArgumentException("Отправка фото и файлов доступна только для VK");
+        }
+        if (recipientId == null || recipientId.isBlank()) {
+            throw new IllegalArgumentException("Не указан получатель вложения");
+        }
+
+        StoredAttachment storedAttachment = attachmentStorageService.getOwnedAttachment(userId, fileUrl);
+        AttachmentData attachment = attachmentStorageService.read(storedAttachment);
+        IMessengerClient client = getClient(platform);
+        UserMessengerConnection connection = connectionRepository
+                .findByUserIdAndPlatform(userId, platform)
+                .orElseThrow(() -> new IllegalArgumentException("Пользователь не подключил платформу " + platform));
+        String accessToken = encryptionService.decrypt(connection.getAccessToken());
+
+        return client.sendAttachment(
+                connection.getPlatformUserId(),
+                recipientId,
+                attachment,
+                accessToken
+        );
     }
 
     private IMessengerClient getClient(Platform platform) {

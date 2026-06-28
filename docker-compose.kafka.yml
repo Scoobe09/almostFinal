@@ -1,0 +1,194 @@
+services:
+  # ==================== Базы данных ====================
+  auth-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: auth_service
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - auth_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  aggregator-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: messenger_service
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - aggregator_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "8025:8025"
+
+  # ==================== Redis ====================
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - redis_data:/data
+
+  # ==================== Kafka ====================
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.7.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    healthcheck:
+      test: ["CMD", "zookeeper-shell", "localhost:2181", "ls", "/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.7.0
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    ports:
+      - "9092:9092"
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    ports:
+      - "8082:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      - kafka
+
+  # ==================== Auth Service ====================
+  auth-service:
+    image: ${AUTH_SERVICE_IMAGE:-peredereevin/auth-service@sha256:714638b94592a8b5eb64c78eda203ff9cfe90b931ac90690f560a57cf8acfef7}
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-db:5432/auth_service
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      JWT_PRIVATE_KEY_PATH: /app/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: /app/keys/public.pem
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      SPRING_MAIL_HOST: ${SPRING_MAIL_HOST:-mailpit}
+      SPRING_MAIL_PORT: ${SPRING_MAIL_PORT:-1025}
+      SPRING_MAIL_USERNAME: ${SPRING_MAIL_USERNAME:-mailpit}
+      SPRING_MAIL_PASSWORD: ${SPRING_MAIL_PASSWORD:-mailpit}
+      SPRING_MAIL_SSL_ENABLE: ${SPRING_MAIL_SSL_ENABLE:-false}
+      SPRING_MAIL_STARTTLS_ENABLE: ${SPRING_MAIL_STARTTLS_ENABLE:-false}
+    volumes:
+      - auth_keys:/app/keys
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # ==================== Messenger Aggregator ====================
+  messenger-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: messenger-service:local
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://aggregator-db:5432/messenger_service
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://auth-service:8080/api/v1/.well-known/jwks.json
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ENCRYPTION_SECRET_KEY: ${ENCRYPTION_SECRET_KEY:-}
+      DION_API_BASE_URL: ${DION_API_BASE_URL:-http://dion.invalid}
+      DION_API_EMAIL: ${DION_API_EMAIL:-demo@local.invalid}
+      DION_API_PASSWORD: ${DION_API_PASSWORD:-not-configured}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      VK_API_BASE_URL: ${VK_API_BASE_URL:-https://api.vk.com/method}
+      VK_API_ACCESS_TOKEN: ${VK_API_ACCESS_TOKEN:-}
+      VK_API_VERSION: ${VK_API_VERSION:-5.131}
+      ATTACHMENTS_STORAGE_DIR: /app/data/uploads
+      ATTACHMENTS_MAX_SIZE_BYTES: 20971520
+      SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE: 20MB
+      SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE: 21MB
+    volumes:
+      - attachments_data:/app/data/uploads
+    depends_on:
+      aggregator-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./src/main/resources
+      dockerfile: Dockerfile
+      args:
+        VITE_ATTACHMENT_UPLOAD_ENABLED: ${VITE_ATTACHMENT_UPLOAD_ENABLED:-true}
+        VITE_ATTACHMENT_UPLOAD_PATH: ${VITE_ATTACHMENT_UPLOAD_PATH:-/attachments}
+        VITE_ATTACHMENT_UPLOAD_FIELD: ${VITE_ATTACHMENT_UPLOAD_FIELD:-file}
+        VITE_ATTACHMENT_MAX_SIZE_MB: ${VITE_ATTACHMENT_MAX_SIZE_MB:-20}
+        VITE_MESSENGER_REALTIME_ENABLED: ${VITE_MESSENGER_REALTIME_ENABLED:-false}
+        VITE_MESSENGER_WS_URL: ${VITE_MESSENGER_WS_URL:-/ws}
+        VITE_MESSENGER_WS_AUTH_MODE: ${VITE_MESSENGER_WS_AUTH_MODE:-cookie}
+        VITE_MESSENGER_WS_TOKEN_QUERY_PARAM: ${VITE_MESSENGER_WS_TOKEN_QUERY_PARAM:-access_token}
+    ports:
+      - "3000:80"
+    environment:
+      AUTH_API_UPSTREAM: http://auth-service:8080/api/v1/
+      MESSENGER_API_UPSTREAM: http://messenger-service:8081/api/
+      MESSENGER_WS_UPSTREAM: http://messenger-service:8081
+    depends_on:
+      auth-service:
+        condition: service_started
+      messenger-service:
+        condition: service_started
+
+volumes:
+  auth_pgdata:
+  aggregator_pgdata:
+  redis_data:
+  auth_keys:
+  attachments_data:

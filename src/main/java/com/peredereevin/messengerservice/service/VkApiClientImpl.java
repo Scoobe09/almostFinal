@@ -1,11 +1,19 @@
 package com.peredereevin.messengerservice.service;
 
+import com.peredereevin.messengerservice.dto.AttachmentData;
 import com.peredereevin.messengerservice.dto.MessageDto;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -88,19 +96,33 @@ public class VkApiClientImpl implements IMessengerClient {
         });
     }
 
+    @Autowired
     public VkApiClientImpl(@Value("${vk.api.base-url}") String baseUrl,
                            @Value("${vk.api.access-token}") String defaultAccessToken,
                            @Value("${vk.api.version}") String version) {
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setProxy(java.net.Proxy.NO_PROXY);   // отключаем системный прокси
-        factory.setConnectTimeout(java.time.Duration.ofSeconds(5));
-        factory.setReadTimeout(java.time.Duration.ofSeconds(10));
+        this(baseUrl, defaultAccessToken, version, createRestTemplate(), new ObjectMapper());
+    }
 
-        this.restTemplate = new RestTemplate(new SimpleClientHttpRequestFactory());
-        this.objectMapper = new ObjectMapper();
+    VkApiClientImpl(
+            String baseUrl,
+            String defaultAccessToken,
+            String version,
+            RestTemplate restTemplate,
+            ObjectMapper objectMapper
+    ) {
+        this.restTemplate = restTemplate;
+        this.objectMapper = objectMapper;
         this.baseUrl = baseUrl;
         this.defaultAccessToken = defaultAccessToken;
         this.version = version;
+    }
+
+    private static RestTemplate createRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setProxy(java.net.Proxy.NO_PROXY);
+        factory.setConnectTimeout(java.time.Duration.ofSeconds(5));
+        factory.setReadTimeout(java.time.Duration.ofSeconds(10));
+        return new RestTemplate(factory);
     }
 
     @Override
@@ -162,6 +184,157 @@ public class VkApiClientImpl implements IMessengerClient {
             log.error("Failed to send VK message", e);
             return "Error: " + e.getMessage();
         }
+    }
+
+    @Override
+    public String sendAttachment(
+            String platformUserId,
+            String recipientId,
+            AttachmentData attachment,
+            String accessToken
+    ) {
+        if (recipientId == null || recipientId.isBlank()) {
+            throw new IllegalArgumentException("Не указан получатель VK");
+        }
+
+        String token = resolveToken(accessToken);
+        String vkAttachmentId = isMessagePhoto(attachment.contentType())
+                ? uploadMessagePhoto(recipientId, attachment, token)
+                : uploadMessageDocument(recipientId, attachment, token);
+
+        MultiValueMap<String, String> parameters = new LinkedMultiValueMap<>();
+        parameters.add("peer_id", recipientId);
+        parameters.add("random_id", String.valueOf(System.currentTimeMillis()));
+        parameters.add("attachment", vkAttachmentId);
+
+        JsonNode response = callVkMethod("messages.send", parameters, token);
+        if (response.has("message_id")) {
+            return response.path("message_id").asText();
+        }
+        if (response.has("conversation_message_id")) {
+            return response.path("conversation_message_id").asText();
+        }
+        String messageId = response.asText();
+        return messageId.isBlank() ? response.toString() : messageId;
+    }
+
+    private String uploadMessagePhoto(String recipientId, AttachmentData attachment, String accessToken) {
+        MultiValueMap<String, String> uploadServerParameters = new LinkedMultiValueMap<>();
+        uploadServerParameters.add("peer_id", recipientId);
+        JsonNode uploadServer = callVkMethod("photos.getMessagesUploadServer", uploadServerParameters, accessToken);
+        String uploadUrl = requireText(uploadServer, "upload_url", "VK не вернул адрес загрузки фото");
+
+        JsonNode uploadResult = uploadBinary(uploadUrl, "photo", attachment);
+        MultiValueMap<String, String> saveParameters = new LinkedMultiValueMap<>();
+        saveParameters.add("server", requireText(uploadResult, "server", "VK не принял фото"));
+        saveParameters.add("photo", requireText(uploadResult, "photo", "VK не вернул данные фото"));
+        saveParameters.add("hash", requireText(uploadResult, "hash", "VK не вернул hash фото"));
+
+        JsonNode savedPhotos = callVkMethod("photos.saveMessagesPhoto", saveParameters, accessToken);
+        JsonNode photo = savedPhotos.isArray() ? savedPhotos.get(0) : savedPhotos;
+        return buildVkAttachmentId("photo", photo);
+    }
+
+    private String uploadMessageDocument(String recipientId, AttachmentData attachment, String accessToken) {
+        MultiValueMap<String, String> uploadServerParameters = new LinkedMultiValueMap<>();
+        uploadServerParameters.add("peer_id", recipientId);
+        uploadServerParameters.add("type", "doc");
+        JsonNode uploadServer = callVkMethod("docs.getMessagesUploadServer", uploadServerParameters, accessToken);
+        String uploadUrl = requireText(uploadServer, "upload_url", "VK не вернул адрес загрузки документа");
+
+        JsonNode uploadResult = uploadBinary(uploadUrl, "file", attachment);
+        MultiValueMap<String, String> saveParameters = new LinkedMultiValueMap<>();
+        saveParameters.add("file", requireText(uploadResult, "file", "VK не принял документ"));
+        saveParameters.add("title", attachment.fileName());
+
+        JsonNode savedDocument = callVkMethod("docs.save", saveParameters, accessToken);
+        JsonNode document = savedDocument.has("doc") ? savedDocument.path("doc") : savedDocument;
+        if (document.isArray()) {
+            document = document.get(0);
+        }
+        return buildVkAttachmentId("doc", document);
+    }
+
+    private JsonNode uploadBinary(String uploadUrl, String fieldName, AttachmentData attachment) {
+        ByteArrayResource resource = new ByteArrayResource(attachment.content()) {
+            @Override
+            public String getFilename() {
+                return attachment.fileName();
+            }
+        };
+
+        HttpHeaders fileHeaders = new HttpHeaders();
+        fileHeaders.setContentType(MediaType.parseMediaType(attachment.contentType()));
+        fileHeaders.setContentDispositionFormData(fieldName, attachment.fileName());
+
+        MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+        body.add(fieldName, new HttpEntity<>(resource, fileHeaders));
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+
+        ResponseEntity<String> response = restTemplate.postForEntity(
+                URI.create(uploadUrl),
+                new HttpEntity<>(body, headers),
+                String.class
+        );
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new IllegalStateException("VK upload server вернул " + response.getStatusCode());
+        }
+        return parseVkRoot(response.getBody());
+    }
+
+    private JsonNode callVkMethod(
+            String method,
+            MultiValueMap<String, String> parameters,
+            String accessToken
+    ) {
+        UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(baseUrl + "/" + method)
+                .queryParam("access_token", accessToken)
+                .queryParam("v", version);
+        parameters.forEach((name, values) -> values.forEach(value -> builder.queryParam(name, value)));
+
+        ResponseEntity<String> response = restTemplate.getForEntity(builder.build().encode().toUri(), String.class);
+        if (!response.getStatusCode().is2xxSuccessful()) {
+            throw new IllegalStateException("VK API вернул " + response.getStatusCode());
+        }
+        return parseVkRoot(response.getBody()).path("response");
+    }
+
+    private JsonNode parseVkRoot(String responseBody) {
+        JsonNode root = objectMapper.readTree(responseBody);
+        if (root.has("error")) {
+            JsonNode error = root.path("error");
+            throw new IllegalStateException(
+                    "VK API: " + error.path("error_msg").asText("неизвестная ошибка")
+            );
+        }
+        return root;
+    }
+
+    private String buildVkAttachmentId(String type, JsonNode attachment) {
+        if (attachment == null || attachment.isMissingNode()) {
+            throw new IllegalStateException("VK не вернул данные сохранённого вложения");
+        }
+        String ownerId = attachment.path("owner_id").asText();
+        String id = attachment.path("id").asText();
+        if (ownerId.isBlank() || id.isBlank()) {
+            throw new IllegalStateException("VK не вернул идентификатор вложения");
+        }
+        String accessKey = attachment.path("access_key").asText();
+        return type + ownerId + "_" + id + (accessKey.isBlank() ? "" : "_" + accessKey);
+    }
+
+    private String requireText(JsonNode node, String field, String message) {
+        String value = node.path(field).asText();
+        if (value.isBlank()) {
+            throw new IllegalStateException(message);
+        }
+        return value;
+    }
+
+    private boolean isMessagePhoto(String contentType) {
+        return "image/jpeg".equals(contentType) || "image/png".equals(contentType);
     }
 
     private String resolveToken(String providedToken) {

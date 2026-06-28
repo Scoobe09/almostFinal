@@ -33,7 +33,8 @@ a:hover {
 
 button,
 input,
-textarea {
+textarea,
+select {
     font: inherit;
 }
 
@@ -217,6 +218,104 @@ img {
 .empty-state h3 {
     margin: 0;
     color: var(--color-text);
+}
+
+.notification-viewport {
+    position: fixed;
+    top: 1.25rem;
+    right: 1.25rem;
+    z-index: 1000;
+    width: min(390px, calc(100vw - 2rem));
+    display: grid;
+    gap: 0.75rem;
+    pointer-events: none;
+}
+
+.notification-toast {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.8rem;
+    align-items: start;
+    padding: 1rem;
+    border: 1px solid rgba(0, 91, 255, 0.15);
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 22px 60px rgba(16, 35, 71, 0.2);
+    backdrop-filter: blur(18px);
+    pointer-events: auto;
+    animation: notification-enter 0.28s ease-out;
+}
+
+.notification-toast__marker {
+    width: 0.65rem;
+    height: 0.65rem;
+    margin-top: 0.35rem;
+    border-radius: 50%;
+    background: var(--color-primary);
+    box-shadow: 0 0 0 5px rgba(0, 91, 255, 0.1);
+}
+
+.notification-toast--success .notification-toast__marker {
+    background: var(--color-success);
+    box-shadow: 0 0 0 5px rgba(22, 130, 93, 0.1);
+}
+
+.notification-toast--warning .notification-toast__marker {
+    background: #d18a16;
+    box-shadow: 0 0 0 5px rgba(209, 138, 22, 0.1);
+}
+
+.notification-toast--error .notification-toast__marker {
+    background: var(--color-danger);
+    box-shadow: 0 0 0 5px rgba(209, 67, 67, 0.1);
+}
+
+.notification-toast__content {
+    display: grid;
+    gap: 0.25rem;
+}
+
+.notification-toast__content p {
+    margin: 0;
+    color: var(--color-text-muted);
+    line-height: 1.45;
+}
+
+.notification-toast__close {
+    width: 2rem;
+    height: 2rem;
+    display: grid;
+    place-items: center;
+    border: 0;
+    border-radius: 50%;
+    background: rgba(16, 35, 71, 0.06);
+    color: var(--color-text-muted);
+    font-size: 1.2rem;
+}
+
+@keyframes notification-enter {
+    from {
+        opacity: 0;
+        transform: translateY(-10px) scale(0.98);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@media (max-width: 720px) {
+    .notification-viewport {
+        top: 0.75rem;
+        right: 0.75rem;
+        width: calc(100vw - 1.5rem);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .notification-toast {
+        animation: none;
+    }
 }
 
 @keyframes spin {

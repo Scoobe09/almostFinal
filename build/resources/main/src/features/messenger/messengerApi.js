@@ -1,38 +1,69 @@
 import messengerAxios from "@/api/messengerAxios";
 import { extractApiErrorMessage } from "@/features/auth/authApi";
 
+const attachmentUploadPath = import.meta.env.VITE_ATTACHMENT_UPLOAD_PATH || "/attachments";
+const attachmentUploadField = import.meta.env.VITE_ATTACHMENT_UPLOAD_FIELD || "file";
+
 export const SUPPORTED_PLATFORMS = [
     {
         id: "VK",
         label: "VK",
-        description: "Реальные диалоги, история и отправка через VK API.",
-        tokenHint: "Токен VK API",
-        userIdHint: "Числовой ID пользователя VK",
+        badge: "Боевой канал",
+        description: "Реальные диалоги, история и отправка сообщений через VK API.",
+        tokenHint: "Вставьте access token VK",
+        userIdHint: "Например: 123456789",
         mode: "production",
+        tone: "live",
+        requirements: [
+            "Числовой ID пользователя VK",
+            "Действующий access token с доступом к сообщениям",
+            "Подключение сохраняется на backend и используется для загрузки диалогов",
+        ],
     },
     {
         id: "WHATSAPP",
         label: "WhatsApp",
-        description: "Тестовые диалоги и фиктивная отправка для демонстрации.",
+        badge: "Демо",
+        description: "Тестовые диалоги и имитация отправки для демонстрации интерфейса.",
         tokenHint: "Любой непустой токен",
-        userIdHint: "Любой ID аккаунта",
-        mode: "stub",
+        userIdHint: "Например: demo-user",
+        mode: "demo",
+        tone: "demo",
+        requirements: [
+            "Можно указать любой тестовый ID",
+            "Подойдет любой непустой токен",
+            "Backend вернет демонстрационные диалоги и примет тестовую отправку",
+        ],
     },
     {
         id: "MAX",
         label: "Max",
-        description: "Тестовые диалоги и фиктивная отправка для демонстрации.",
+        badge: "Демо",
+        description: "Тестовые диалоги и имитация отправки для демонстрации интерфейса.",
         tokenHint: "Любой непустой токен",
-        userIdHint: "Любой ID аккаунта",
-        mode: "stub",
+        userIdHint: "Например: demo-user",
+        mode: "demo",
+        tone: "demo",
+        requirements: [
+            "Можно указать любой тестовый ID",
+            "Подойдет любой непустой токен",
+            "Backend вернет демонстрационные диалоги и примет тестовую отправку",
+        ],
     },
     {
         id: "DION",
         label: "Dion",
-        description: "Тестовые диалоги и фиктивная отправка для демонстрации.",
+        badge: "Демо",
+        description: "Тестовые диалоги и имитация отправки для демонстрации интерфейса.",
         tokenHint: "Любой непустой токен",
-        userIdHint: "Любой ID аккаунта",
-        mode: "stub",
+        userIdHint: "Например: demo-user",
+        mode: "demo",
+        tone: "demo",
+        requirements: [
+            "Можно указать любой тестовый ID",
+            "Подойдет любой непустой токен",
+            "Backend вернет демонстрационные диалоги и примет тестовую отправку",
+        ],
     },
 ];
 
@@ -40,11 +71,32 @@ export function getPlatformMeta(platformId) {
     return SUPPORTED_PLATFORMS.find((platform) => platform.id === platformId) || SUPPORTED_PLATFORMS[0];
 }
 
-export function getMessengerErrorMessage(error, fallback = "Не удалось выполнить действие. Повторите попытку позже.") {
+export function isPlatformNotConnectedError(error) {
+    const status = error?.response?.status;
+    const data = error?.response?.data;
+    const rawMessage =
+        (typeof data === "string" ? data : data?.message || data?.error || error?.message || "").toLowerCase();
+
+    return status === 500 && rawMessage.includes("internal server error");
+}
+
+export function getMessengerErrorMessage(
+    error,
+    fallback = "Не удалось выполнить действие. Повторите попытку позже.",
+) {
+    if (isPlatformNotConnectedError(error)) {
+        return "Платформа еще не подключена. Укажите ID аккаунта и токен доступа, затем обновите список диалогов.";
+    }
+
     return extractApiErrorMessage(error, fallback, {
         400: "Проверьте параметры запроса. Возможно, платформа еще не подключена.",
         401: "Сессия истекла. Войдите в систему заново.",
+        403: "У вашей учетной записи нет доступа к этому действию.",
+        404: "Данные не найдены. Обновите список и повторите попытку.",
+        413: "Файл слишком большой. Максимальный размер — 20 МБ.",
+        415: "Этот формат файла не поддерживается.",
         500: "Messenger-сервис временно недоступен. Повторите попытку позже.",
+        502: "VK не удалось принять или отправить файл. Повторите попытку позже.",
     });
 }
 
@@ -55,6 +107,11 @@ export async function addConnection({ platform, platformUserId, accessToken }) {
         accessToken,
     });
 
+    return response.data;
+}
+
+export async function removeConnection(platform) {
+    const response = await messengerAxios.delete(`/connections/${encodeURIComponent(platform)}`);
     return response.data;
 }
 
@@ -88,4 +145,59 @@ export async function sendMessage({ platform, recipientId, text }) {
     });
 
     return response.data;
+}
+
+export async function sendAttachment({ platform, recipientId, fileUrl, fileName }) {
+    const response = await messengerAxios.post("/send-attachment", {
+        platform,
+        recipientId,
+        fileUrl,
+        fileName,
+    });
+
+    return response.data;
+}
+
+export function getAttachmentUploadConfig() {
+    const configuredMaxSize = Number(import.meta.env.VITE_ATTACHMENT_MAX_SIZE_MB || 20);
+
+    return {
+        enabled: import.meta.env.VITE_ATTACHMENT_UPLOAD_ENABLED === "true",
+        path: attachmentUploadPath,
+        maxSizeMb: Number.isFinite(configuredMaxSize) && configuredMaxSize > 0 ? configuredMaxSize : 20,
+    };
+}
+
+export async function uploadAttachment(file, { onProgress } = {}) {
+    const formData = new FormData();
+    formData.append(attachmentUploadField, file, file.name);
+
+    const response = await messengerAxios.post(attachmentUploadPath, formData, {
+        onUploadProgress: (progressEvent) => {
+            if (!progressEvent.total) {
+                return;
+            }
+
+            onProgress?.(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+        },
+    });
+
+    const fileUrl = response.data?.fileUrl || response.data?.url || response.data?.path;
+    if (!fileUrl) {
+        throw new Error("Backend не вернул путь загруженного файла");
+    }
+
+    return {
+        fileUrl,
+        fileName: response.data?.fileName || response.data?.name || file.name,
+    };
+}
+
+export async function uploadAndSendAttachment({ platform, recipientId, file, onProgress }) {
+    const uploadedFile = await uploadAttachment(file, { onProgress });
+    return sendAttachment({
+        platform,
+        recipientId,
+        ...uploadedFile,
+    });
 }

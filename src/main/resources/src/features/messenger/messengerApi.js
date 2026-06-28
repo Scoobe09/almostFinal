@@ -1,6 +1,9 @@
 import messengerAxios from "@/api/messengerAxios";
 import { extractApiErrorMessage } from "@/features/auth/authApi";
 
+const attachmentUploadPath = import.meta.env.VITE_ATTACHMENT_UPLOAD_PATH || "/attachments";
+const attachmentUploadField = import.meta.env.VITE_ATTACHMENT_UPLOAD_FIELD || "file";
+
 export const SUPPORTED_PLATFORMS = [
     {
         id: "VK",
@@ -81,6 +84,14 @@ export function getMessengerErrorMessage(
     error,
     fallback = "Не удалось выполнить действие. Повторите попытку позже.",
 ) {
+    if (error?.response?.status === 413) {
+        return "Файл слишком большой. Максимальный размер — 20 МБ.";
+    }
+
+    if (error?.response?.status === 415) {
+        return "Этот формат файла не поддерживается или файл передан в неверном формате.";
+    }
+
     if (isPlatformNotConnectedError(error)) {
         return "Платформа еще не подключена. Укажите ID аккаунта и токен доступа, затем обновите список диалогов.";
     }
@@ -90,7 +101,10 @@ export function getMessengerErrorMessage(
         401: "Сессия истекла. Войдите в систему заново.",
         403: "У вашей учетной записи нет доступа к этому действию.",
         404: "Данные не найдены. Обновите список и повторите попытку.",
+        413: "Файл слишком большой. Максимальный размер — 20 МБ.",
+        415: "Этот формат файла не поддерживается.",
         500: "Messenger-сервис временно недоступен. Повторите попытку позже.",
+        502: "VK не удалось принять или отправить файл. Повторите попытку позже.",
     });
 }
 
@@ -101,6 +115,11 @@ export async function addConnection({ platform, platformUserId, accessToken }) {
         accessToken,
     });
 
+    return response.data;
+}
+
+export async function removeConnection(platform) {
+    const response = await messengerAxios.delete(`/connections/${encodeURIComponent(platform)}`);
     return response.data;
 }
 
@@ -134,4 +153,62 @@ export async function sendMessage({ platform, recipientId, text }) {
     });
 
     return response.data;
+}
+
+export async function sendAttachment({ platform, recipientId, fileUrl, fileName }) {
+    const response = await messengerAxios.post("/send-attachment", {
+        platform,
+        recipientId,
+        fileUrl,
+        fileName,
+    });
+
+    return response.data;
+}
+
+export function getAttachmentUploadConfig() {
+    const configuredMaxSize = Number(import.meta.env.VITE_ATTACHMENT_MAX_SIZE_MB || 20);
+
+    return {
+        enabled: import.meta.env.VITE_ATTACHMENT_UPLOAD_ENABLED === "true",
+        path: attachmentUploadPath,
+        maxSizeMb: Number.isFinite(configuredMaxSize) && configuredMaxSize > 0 ? configuredMaxSize : 20,
+    };
+}
+
+export async function uploadAttachment(file, { onProgress } = {}) {
+    const formData = new FormData();
+    formData.append(attachmentUploadField, file, file.name);
+
+    const response = await messengerAxios.post(attachmentUploadPath, formData, {
+        headers: {
+            "Content-Type": "multipart/form-data",
+        },
+        onUploadProgress: (progressEvent) => {
+            if (!progressEvent.total) {
+                return;
+            }
+
+            onProgress?.(Math.round((progressEvent.loaded * 100) / progressEvent.total));
+        },
+    });
+
+    const fileUrl = response.data?.fileUrl || response.data?.url || response.data?.path;
+    if (!fileUrl) {
+        throw new Error("Backend не вернул путь загруженного файла");
+    }
+
+    return {
+        fileUrl,
+        fileName: response.data?.fileName || response.data?.name || file.name,
+    };
+}
+
+export async function uploadAndSendAttachment({ platform, recipientId, file, onProgress }) {
+    const uploadedFile = await uploadAttachment(file, { onProgress });
+    return sendAttachment({
+        platform,
+        recipientId,
+        ...uploadedFile,
+    });
 }

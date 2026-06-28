@@ -2,6 +2,8 @@ package com.peredereevin.messengerservice.controller;
 
 import com.peredereevin.messengerservice.domain.Platform;
 import com.peredereevin.messengerservice.dto.MessageDto;
+import com.peredereevin.messengerservice.dto.SendAttachmentRequest;
+import com.peredereevin.messengerservice.service.AttachmentException;
 import com.peredereevin.messengerservice.service.MessageService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -58,6 +60,19 @@ public class MessageController {
         return ResponseEntity.ok(Map.of("message", "Подключение успешно добавлено"));
     }
 
+    @DeleteMapping("/connections/{platform}")
+    public ResponseEntity<?> removeConnection(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Platform platform
+    ) {
+        try {
+            messageService.removeConnection(jwt.getSubject(), platform);
+            return ResponseEntity.ok(Map.of("message", "Подключение удалено"));
+        } catch (IllegalArgumentException error) {
+            return ResponseEntity.badRequest().body(Map.of("error", error.getMessage()));
+        }
+    }
+
     @PostMapping("/send")
     public ResponseEntity<?> sendMessage(@AuthenticationPrincipal Jwt jwt,
                                          @RequestBody Map<String, String> body) {
@@ -79,6 +94,35 @@ public class MessageController {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.internalServerError().body(Map.of("error", "Internal error"));
+        }
+    }
+
+    @PostMapping("/send-attachment")
+    public ResponseEntity<?> sendAttachment(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestBody SendAttachmentRequest request
+    ) {
+        if (request.platform() == null || request.recipientId() == null || request.fileUrl() == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Не заполнены параметры вложения"));
+        }
+
+        try {
+            String messageId = messageService.sendAttachment(
+                    jwt.getSubject(),
+                    request.platform(),
+                    request.recipientId(),
+                    request.fileUrl()
+            );
+            return ResponseEntity.ok(Map.of(
+                    "messageId", messageId,
+                    "fileName", request.fileName() == null ? "" : request.fileName()
+            ));
+        } catch (AttachmentException error) {
+            return ResponseEntity.status(error.getStatus()).body(Map.of("error", error.getMessage()));
+        } catch (IllegalArgumentException error) {
+            return ResponseEntity.badRequest().body(Map.of("error", error.getMessage()));
+        } catch (Exception error) {
+            return ResponseEntity.status(502).body(Map.of("error", "VK не удалось отправить вложение"));
         }
     }
 }
