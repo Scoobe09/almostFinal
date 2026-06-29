@@ -32,6 +32,10 @@ RUN npm run build
 
 FROM nginx:1.27-alpine
 
+ENV AUTH_API_UPSTREAM=http://auth-service:8080/api/v1/
+ENV MESSENGER_API_UPSTREAM=http://messenger-service:8081/api/
+ENV MESSENGER_WS_UPSTREAM=http://messenger-service:8081
+
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 
