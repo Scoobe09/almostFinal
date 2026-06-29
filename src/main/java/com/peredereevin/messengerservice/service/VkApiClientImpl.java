@@ -1,6 +1,7 @@
 package com.peredereevin.messengerservice.service;
 
 import com.peredereevin.messengerservice.dto.AttachmentData;
+import com.peredereevin.messengerservice.dto.MessageAttachmentDto;
 import com.peredereevin.messengerservice.dto.MessageDto;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -425,6 +426,8 @@ public class VkApiClientImpl implements IMessengerClient {
 
         // Текст может отсутствовать
         String text = messageNode.has("text") ? messageNode.get("text").asText("") : "";
+        boolean outgoing = messageNode.path("out").asInt() == 1;
+        List<MessageAttachmentDto> attachments = parseAttachments(messageNode);
 
         // Дата
         long timestamp = messageNode.has("date") ? messageNode.get("date").asLong() : Instant.now().getEpochSecond();
@@ -438,7 +441,145 @@ public class VkApiClientImpl implements IMessengerClient {
                 .senderName(senderName)
                 .text(text)
                 .timestamp(Instant.ofEpochSecond(timestamp))
+                .outgoing(outgoing)
+                .attachments(attachments)
                 .build();
+    }
+
+    private List<MessageAttachmentDto> parseAttachments(JsonNode messageNode) {
+        JsonNode attachmentNodes = messageNode.path("attachments");
+        if (!attachmentNodes.isArray()) {
+            return List.of();
+        }
+
+        List<MessageAttachmentDto> attachments = new ArrayList<>();
+        for (JsonNode attachmentNode : attachmentNodes) {
+            String type = attachmentNode.path("type").asText("other");
+            attachments.add(parseAttachment(type, attachmentNode.path(type)));
+        }
+        return attachments;
+    }
+
+    private MessageAttachmentDto parseAttachment(String type, JsonNode payload) {
+        JsonNode image = switch (type) {
+            case "photo" -> largestImage(payload.path("sizes"));
+            case "video" -> largestImage(payload.path("image"));
+            case "sticker" -> largestImage(payload.path("images"));
+            case "doc" -> largestImage(payload.path("preview").path("photo").path("sizes"));
+            case "link" -> largestImage(payload.path("photo").path("sizes"));
+            default -> null;
+        };
+
+        String extension = textOrNull(payload, "ext");
+        String url = "audio_message".equals(type)
+                ? firstText(payload, "link_mp3", "link_ogg")
+                : textOrNull(payload, "url");
+        String previewUrl = image == null ? null : textOrNull(image, "url");
+        if ("photo".equals(type) && url == null) {
+            url = previewUrl;
+        }
+
+        return MessageAttachmentDto.builder()
+                .id(buildAttachmentHistoryId(type, payload))
+                .type(type)
+                .title(resolveAttachmentTitle(type, payload))
+                .url(url)
+                .previewUrl(previewUrl)
+                .extension(extension)
+                .contentType(resolveAttachmentContentType(type, extension))
+                .size(payload.has("size") ? payload.path("size").asLong() : null)
+                .width(image != null && image.has("width") ? image.path("width").asInt() : null)
+                .height(image != null && image.has("height") ? image.path("height").asInt() : null)
+                .duration(payload.has("duration") ? payload.path("duration").asInt() : null)
+                .build();
+    }
+
+    private JsonNode largestImage(JsonNode images) {
+        if (!images.isArray()) {
+            return null;
+        }
+
+        JsonNode largest = null;
+        long largestArea = -1;
+        for (JsonNode image : images) {
+            long area = (long) image.path("width").asInt() * image.path("height").asInt();
+            if (largest == null || area > largestArea) {
+                largest = image;
+                largestArea = area;
+            }
+        }
+        return largest;
+    }
+
+    private String buildAttachmentHistoryId(String type, JsonNode payload) {
+        String ownerId = payload.path("owner_id").asText();
+        String id = payload.path("id").asText();
+        if (!ownerId.isBlank() && !id.isBlank()) {
+            return type + ownerId + "_" + id;
+        }
+        return type + "-" + Integer.toUnsignedString(payload.toString().hashCode());
+    }
+
+    private String resolveAttachmentTitle(String type, JsonNode payload) {
+        String title = switch (type) {
+            case "audio" -> {
+                String artist = payload.path("artist").asText();
+                String track = payload.path("title").asText();
+                yield (artist + (artist.isBlank() || track.isBlank() ? "" : " — ") + track).trim();
+            }
+            case "link", "doc", "video" -> payload.path("title").asText();
+            default -> "";
+        };
+        if (!title.isBlank()) {
+            return title;
+        }
+        return switch (type) {
+            case "photo" -> "Фотография";
+            case "doc" -> "Документ";
+            case "video" -> "Видео";
+            case "audio" -> "Аудиозапись";
+            case "audio_message" -> "Голосовое сообщение";
+            case "link" -> "Ссылка";
+            case "sticker" -> "Стикер";
+            default -> "Вложение";
+        };
+    }
+
+    private String resolveAttachmentContentType(String type, String extension) {
+        if ("photo".equals(type) || "sticker".equals(type)) {
+            return "image/jpeg";
+        }
+        if ("audio".equals(type) || "audio_message".equals(type)) {
+            return "audio/mpeg";
+        }
+        if (extension == null) {
+            return null;
+        }
+        return switch (extension.toLowerCase()) {
+            case "pdf" -> "application/pdf";
+            case "txt" -> "text/plain";
+            case "doc" -> "application/msword";
+            case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            case "xls" -> "application/vnd.ms-excel";
+            case "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+            case "zip" -> "application/zip";
+            default -> "application/octet-stream";
+        };
+    }
+
+    private String firstText(JsonNode node, String... fields) {
+        for (String field : fields) {
+            String value = textOrNull(node, field);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private String textOrNull(JsonNode node, String field) {
+        String value = node.path(field).asText();
+        return value.isBlank() ? null : value;
     }
 
     private String getSenderName(long senderId, String accessToken) {

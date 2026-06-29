@@ -1,6 +1,7 @@
 package com.peredereevin.messengerservice.service;
 
 import com.peredereevin.messengerservice.dto.AttachmentData;
+import com.peredereevin.messengerservice.dto.MessageDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -8,6 +9,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestTemplate;
 import tools.jackson.databind.ObjectMapper;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
@@ -68,6 +71,49 @@ class VkApiClientImplTest {
         );
 
         assertThat(messageId).isEqualTo("654");
+        server.verify();
+    }
+
+    @Test
+    void mapsPhotosAndDocumentsFromMessageHistory() {
+        expectGet(
+                "messages.getHistory",
+                "peer_id=123456789",
+                """
+                {"response":{"items":[{
+                  "id":101,
+                  "from_id":42,
+                  "peer_id":123456789,
+                  "out":1,
+                  "date":1710000000,
+                  "text":"Файлы для проверки",
+                  "attachments":[
+                    {"type":"photo","photo":{"owner_id":42,"id":7,"sizes":[
+                      {"url":"https://cdn.vk.test/small.jpg","width":100,"height":80},
+                      {"url":"https://cdn.vk.test/large.jpg","width":1200,"height":900}
+                    ]}},
+                    {"type":"doc","doc":{"owner_id":42,"id":8,"title":"Отчёт.pdf","size":2048,"ext":"pdf","url":"https://cdn.vk.test/report.pdf"}}
+                  ]
+                }]}}
+                """
+        );
+        expectGet(
+                "users.get",
+                "user_ids=42",
+                "{\"response\":[{\"first_name\":\"Иван\",\"last_name\":\"Петров\"}]}"
+        );
+
+        List<MessageDto> messages = client.getMessages("platform-user", "123456789", 50, "vk-token");
+
+        assertThat(messages).hasSize(1);
+        MessageDto message = messages.getFirst();
+        assertThat(message.isOutgoing()).isTrue();
+        assertThat(message.getAttachments()).hasSize(2);
+        assertThat(message.getAttachments().get(0).getType()).isEqualTo("photo");
+        assertThat(message.getAttachments().get(0).getPreviewUrl()).isEqualTo("https://cdn.vk.test/large.jpg");
+        assertThat(message.getAttachments().get(1).getTitle()).isEqualTo("Отчёт.pdf");
+        assertThat(message.getAttachments().get(1).getContentType()).isEqualTo("application/pdf");
+        assertThat(message.getAttachments().get(1).getSize()).isEqualTo(2048L);
         server.verify();
     }
 

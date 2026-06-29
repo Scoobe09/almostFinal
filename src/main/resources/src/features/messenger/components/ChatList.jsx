@@ -1,5 +1,6 @@
 import { useDeferredValue, useState } from "react";
 import { getPlatformMeta } from "@/features/messenger/messengerApi";
+import { getMessagePreview } from "@/features/messenger/messageAttachments";
 
 function formatMessageTime(value) {
     if (!value) {
@@ -25,7 +26,7 @@ export default function ChatList({ conversations, selectedConversationId, platfo
     const deferredQuery = useDeferredValue(query.trim().toLowerCase());
     const visibleConversations = deferredQuery
         ? conversations.filter((conversation) => {
-              const searchValue = `${conversation.senderName || ""} ${conversation.text || ""}`.toLowerCase();
+              const searchValue = `${conversation.senderName || ""} ${getMessagePreview(conversation)}`.toLowerCase();
               return searchValue.includes(deferredQuery);
           })
         : conversations;
@@ -81,7 +82,7 @@ export default function ChatList({ conversations, selectedConversationId, platfo
                                     <span>{formatMessageTime(conversation.timestamp)}</span>
                                 </div>
 
-                                <p>{conversation.text || "Нет текста сообщения"}</p>
+                                <p>{getMessagePreview(conversation)}</p>
                             </div>
                         </button>
                     );

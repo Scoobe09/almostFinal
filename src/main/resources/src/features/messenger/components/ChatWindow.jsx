@@ -1,3 +1,5 @@
+import MessageAttachments from "@/features/messenger/components/MessageAttachments";
+
 function formatMessageTime(value) {
     if (!value) {
         return "";
@@ -74,7 +76,11 @@ export default function ChatWindow({ conversation, messages, platformLabel, isLo
                                 <strong>{isOwn ? "Вы" : message.senderName || "Собеседник"}</strong>
                                 <span>{formatMessageTime(message.timestamp)}</span>
                             </div>
-                            <p>{message.text || "Нет текста сообщения"}</p>
+                            {message.text?.trim() ? <p>{message.text}</p> : null}
+                            <MessageAttachments attachments={message.attachments} />
+                            {!message.text?.trim() && !message.attachments?.length ? (
+                                <p className="chat-message__empty">Сообщение без текста</p>
+                            ) : null}
                             {isOwn && message.status ? <small>{message.status}</small> : null}
                         </article>
                     );

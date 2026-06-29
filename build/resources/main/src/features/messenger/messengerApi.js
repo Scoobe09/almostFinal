@@ -1,5 +1,6 @@
 import messengerAxios from "@/api/messengerAxios";
 import { extractApiErrorMessage } from "@/features/auth/authApi";
+import { normalizeMessage } from "@/features/messenger/messageAttachments";
 
 const attachmentUploadPath = import.meta.env.VITE_ATTACHMENT_UPLOAD_PATH || "/attachments";
 const attachmentUploadField = import.meta.env.VITE_ATTACHMENT_UPLOAD_FIELD || "file";
@@ -84,6 +85,14 @@ export function getMessengerErrorMessage(
     error,
     fallback = "Не удалось выполнить действие. Повторите попытку позже.",
 ) {
+    if (error?.response?.status === 413) {
+        return "Файл слишком большой. Максимальный размер — 20 МБ.";
+    }
+
+    if (error?.response?.status === 415) {
+        return "Этот формат файла не поддерживается или файл передан в неверном формате.";
+    }
+
     if (isPlatformNotConnectedError(error)) {
         return "Платформа еще не подключена. Укажите ID аккаунта и токен доступа, затем обновите список диалогов.";
     }
@@ -123,7 +132,7 @@ export async function getConversations(platform, count = 20) {
         },
     });
 
-    return Array.isArray(response.data) ? response.data : [];
+    return Array.isArray(response.data) ? response.data.map(normalizeMessage) : [];
 }
 
 export async function getMessages({ platform, conversationId, count = 50 }) {
@@ -134,7 +143,7 @@ export async function getMessages({ platform, conversationId, count = 50 }) {
         },
     });
 
-    return Array.isArray(response.data) ? response.data : [];
+    return Array.isArray(response.data) ? response.data.map(normalizeMessage) : [];
 }
 
 export async function sendMessage({ platform, recipientId, text }) {
@@ -173,6 +182,9 @@ export async function uploadAttachment(file, { onProgress } = {}) {
     formData.append(attachmentUploadField, file, file.name);
 
     const response = await messengerAxios.post(attachmentUploadPath, formData, {
+        headers: {
+            "Content-Type": "multipart/form-data",
+        },
         onUploadProgress: (progressEvent) => {
             if (!progressEvent.total) {
                 return;
@@ -195,9 +207,16 @@ export async function uploadAttachment(file, { onProgress } = {}) {
 
 export async function uploadAndSendAttachment({ platform, recipientId, file, onProgress }) {
     const uploadedFile = await uploadAttachment(file, { onProgress });
-    return sendAttachment({
+    const response = await sendAttachment({
         platform,
         recipientId,
         ...uploadedFile,
     });
+
+    return {
+        ...response,
+        ...uploadedFile,
+        contentType: file.type,
+        size: file.size,
+    };
 }

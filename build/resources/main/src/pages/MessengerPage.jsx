@@ -37,6 +37,9 @@ function mapConversationToMessage(conversation) {
         senderName: conversation.senderName,
         text: conversation.text,
         timestamp: conversation.timestamp,
+        outgoing: conversation.outgoing,
+        author: conversation.outgoing ? "me" : "contact",
+        attachments: conversation.attachments || [],
     };
 }
 
@@ -492,22 +495,54 @@ export default function MessengerPage() {
 
         try {
             const sentFileName = file?.name || fileName;
+            let result;
 
             if (file) {
-                await uploadAndSendAttachment({
+                result = await uploadAndSendAttachment({
                     platform: activePlatform,
                     recipientId,
                     file,
                     onProgress,
                 });
             } else {
-                await sendAttachment({
+                result = await sendAttachment({
                     platform: activePlatform,
                     recipientId,
                     fileUrl,
                     fileName,
                 });
             }
+
+            const attachmentUrl = result?.fileUrl || fileUrl || "";
+            const contentType = result?.contentType || file?.type || "application/octet-stream";
+            const isImage = contentType.startsWith("image/");
+            const extension = sentFileName?.includes(".") ? sentFileName.split(".").pop() : "";
+            setMessages((currentMessages) => [
+                ...currentMessages,
+                {
+                    id: `local-attachment-${Date.now()}`,
+                    platformMessageId: result?.messageId,
+                    conversationId: selectedConversation.conversationId,
+                    senderName: user?.name || "Вы",
+                    author: "me",
+                    outgoing: true,
+                    text: "",
+                    timestamp: new Date().toISOString(),
+                    status: "Отправлено",
+                    attachments: [
+                        {
+                            id: result?.messageId || `file-${Date.now()}`,
+                            type: isImage ? "photo" : "doc",
+                            title: sentFileName,
+                            url: attachmentUrl,
+                            previewUrl: isImage ? attachmentUrl : "",
+                            contentType,
+                            extension,
+                            size: result?.size || file?.size,
+                        },
+                    ],
+                },
+            ]);
 
             setPageMessage(`Файл «${sentFileName}» отправлен.`);
             pushNotification({
@@ -546,7 +581,7 @@ export default function MessengerPage() {
 
     return (
         <AppLayout
-            title="Сообщения"
+            title="Connect"
             subtitle="Диалоги из подключенных каналов"
             user={user}
             role={role}

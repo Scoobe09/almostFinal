@@ -1,5 +1,6 @@
 import messengerAxios from "@/api/messengerAxios";
 import { extractApiErrorMessage } from "@/features/auth/authApi";
+import { normalizeMessage } from "@/features/messenger/messageAttachments";
 
 const attachmentUploadPath = import.meta.env.VITE_ATTACHMENT_UPLOAD_PATH || "/attachments";
 const attachmentUploadField = import.meta.env.VITE_ATTACHMENT_UPLOAD_FIELD || "file";
@@ -131,7 +132,7 @@ export async function getConversations(platform, count = 20) {
         },
     });
 
-    return Array.isArray(response.data) ? response.data : [];
+    return Array.isArray(response.data) ? response.data.map(normalizeMessage) : [];
 }
 
 export async function getMessages({ platform, conversationId, count = 50 }) {
@@ -142,7 +143,7 @@ export async function getMessages({ platform, conversationId, count = 50 }) {
         },
     });
 
-    return Array.isArray(response.data) ? response.data : [];
+    return Array.isArray(response.data) ? response.data.map(normalizeMessage) : [];
 }
 
 export async function sendMessage({ platform, recipientId, text }) {
@@ -206,9 +207,16 @@ export async function uploadAttachment(file, { onProgress } = {}) {
 
 export async function uploadAndSendAttachment({ platform, recipientId, file, onProgress }) {
     const uploadedFile = await uploadAttachment(file, { onProgress });
-    return sendAttachment({
+    const response = await sendAttachment({
         platform,
         recipientId,
         ...uploadedFile,
     });
+
+    return {
+        ...response,
+        ...uploadedFile,
+        contentType: file.type,
+        size: file.size,
+    };
 }
